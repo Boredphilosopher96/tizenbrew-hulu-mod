@@ -1,24 +1,16 @@
 {
   "name": "tizenbrew-hulu-mod",
-  "version": "0.1.0",
-  "description": "Diagnostic + best-effort ad-skipping TizenBrew site-mod for Hulu web. First job: prove whether Hulu DRM playback works inside TizenBrew via an on-screen status overlay.",
+  "version": "1.0.0",
+  "description": "Hulu for TizenBrew: skips ad breaks, intros and recaps, adds playback speed, a clock and an on-screen menu. Channel Up opens the menu.",
   "packageType": "mods",
-  "appName": "Hulu (Diagnostic)",
-  "websiteURL": "https://www.hulu.com",
+  "appName": "Hulu",
+  "websiteURL": "https://tizenbbd.app.hulu.com/livingroom/tizenbbd/1/index.html",
   "main": "main.js",
-  "evaluateScriptOnDocumentStart": true,
   "author": "Boredphilosopher96",
   "license": "MIT",
   "keys": [
-    "ColorF0Red",
-    "ColorF1Green",
-    "ColorF2Yellow",
-    "ColorF3Blue",
-    "MediaPlayPause",
-    "MediaPlay",
-    "MediaPause",
-    "MediaFastForward",
-    "MediaRewind"
+    "ChannelUp",
+    "ChannelDown"
   ],
   "repository": {
     "url": "https://github.com/Boredphilosopher96/tizenbrew-hulu-mod"

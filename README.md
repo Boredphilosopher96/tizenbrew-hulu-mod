@@ -1,79 +1,42 @@
-# tizenbrew-hulu-mod
+# Hulu mod for TizenBrew
 
-A [TizenBrew](https://github.com/reisxd/TizenBrew) **site-modification** module for
-Hulu web (`https://www.hulu.com`), built from scratch.
+Opens Hulu's own Samsung TV app inside TizenBrew and adds ad skipping, playback speed and an on-screen menu.
+You need a Hulu account. The mod does not touch sign-in, subscriptions or DRM.
 
-Its **first and main job is diagnostic**: it draws an on-screen status overlay
-that answers the real open question — *does Hulu's DRM-protected video actually
-play inside TizenBrew on a Samsung Tizen 9 TV?* It then makes a **best-effort**
-attempt to skip/mute ads, and is honest in the overlay about what it can and
-cannot do.
+## Remote
 
-> **Why diagnostic first?** Hulu uses EME (Widevine / PlayReady) and may reject
-> non-standard browsers, and it stitches many ads **server-side (SSAI)** into the
-> same video stream. Nobody has confirmed Hulu playback in TizenBrew, so this
-> module is designed so the **first load tells you the truth** instead of
-> silently failing.
+| Button | What it does |
+| --- | --- |
+| Channel Up (or Green) | Open / close the menu |
+| Channel Down (or Blue) | Open / close diagnostics |
+| Up, Down, Left, Right, OK, Back | Used by the menu only while it is open |
+| OK during an ad | Skips the break, if Ad breaks is set to "Ask me" |
 
-## Add it on your TV
+Channel Up / Down no longer page through Hulu's live guide.
 
-TizenBrew → **Module Manager → Add GitHub module** →
+## Features
 
-```
-Boredphilosopher96/tizenbrew-hulu-mod
-```
+- **Ad breaks:** skip automatically, ask, or play. Promos and bumpers have their own setting.
+- **Live TV:** ads are skipped when you are far enough behind live, otherwise muted. They cannot be skipped at the live edge.
+- **Intros and recaps:** skip automatically, show Hulu's button, or hide it. Needs Hulu's own markers.
+- **End credits:** optionally go straight to the next episode of the same series.
+- **"Still there?":** answered for you.
+- **Pause screen ads:** hidden.
+- **Speed:** 0.5x to 2x with a choice of step. Fixed at 1x on live TV.
+- **Maximum bitrate:** from the next video.
+- **Extras:** clock, screen dimming when paused, playback stats, diagnostics.
 
-Then open the **Hulu (Diagnostic)** module. It loads `https://www.hulu.com`.
+Settings are stored on the TV.
 
-## What the overlay shows
+## If something goes wrong
 
-1. Module loaded + version + page URL + user-agent.
-2. **EME probe** — `requestMediaKeySystemAccess` for `com.widevine.alpha` and
-   `com.microsoft.playready` → **SUPPORTED / REJECTED** with the error text.
-3. Whether Hulu is showing an **unsupported-browser / error** page (incl. error codes).
-4. On playback — `<video>` present?, `readyState`, whether `currentTime` is
-   **advancing**, buffered ranges, and any `MediaError` code/message.
-5. **Ad state** detected (ad UI text / ad DOM containers / player flags) and a
-   skipped-ads counter, with an explicit note that SSAI ads can't be truly removed.
+If Hulu has not started after 20 seconds, the diagnostics screen opens by itself. Otherwise press Channel Down.
+Take a photo of it and attach it to an issue.
 
-## Remote buttons (Samsung color buttons)
+If "ad breaks" is listed under *Hooks missing*, Hulu has changed its app. The mod then leaves playback alone until it is updated.
 
-| Button | Action |
-| ------ | ------ |
-| 🟢 GREEN | Toggle the overlay on/off |
-| 🟡 YELLOW | Cycle ad-handling mode: `AUTO → SEEK → MUTE+SPEED → OFF` |
-| 🔵 BLUE | Toggle a desktop-Chrome User-Agent spoof, then reload |
-| 🔴 RED | Re-run the EME probe and clear the log |
+## Limits
 
-## Ad handling (best effort, only if video plays)
+This relies on method names inside Hulu's app (written against 1.190.0) and can stop working when Hulu updates it.
 
-- **SEEK** mode tries to jump past an ad period when the player exposes a
-  seekable range beyond the current point.
-- **MUTE+SPEED** (and `AUTO` fallback) mutes and raises `playbackRate` during a
-  detected ad, then restores both afterward, and hides ad banner overlays.
-- Because Hulu commonly uses **SSAI**, ads are part of the main stream and often
-  can't be skipped at all — the overlay reports this plainly.
-
-## How to read the result
-
-- **Widevine or PlayReady SUPPORTED** *and* `video present` with
-  `ADVANCING=YES` and `mediaError: none` → **Hulu DRM plays in TizenBrew.**
-- **Both REJECTED**, or a `MediaError code 4 (SRC_NOT_SUPPORTED)` / code 3
-  (DECODE), or an unsupported-browser page → **Hulu DRM does not play here**;
-  try the BLUE user-agent spoof once, reload, and re-read the overlay.
-
-## Technical notes
-
-- `main.js` is a single plain ES2017 file injected into the Hulu page. No build
-  step, no `node_modules` on the TV.
-- Everything is wrapped in `try/catch`, driven by a 1 s poll loop plus a
-  `MutationObserver`, and logged to the overlay.
-- `package.json` uses `packageType: "mods"`, `websiteURL: https://www.hulu.com`,
-  `main: main.js`, registers the color + media keys, and requests
-  `evaluateScriptOnDocumentStart` so the UA spoof can apply before Hulu reads
-  `navigator` (honored only if the engine supports it for mods).
-
-## Status
-
-Experimental / diagnostic. The DRM verdict is unknown until you read the overlay
-on a real Tizen 9 TV. License: MIT.
+Not affiliated with Hulu, Disney or Samsung. MIT licence.
