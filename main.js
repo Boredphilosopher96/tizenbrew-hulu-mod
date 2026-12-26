@@ -557,7 +557,7 @@
     setTimeout(guard('leave early', function () {
       early = null;
       var now = curSeg(), l = breakAhead(now);
-      if (now !== seg || !(l > 0 && l < LEAD * rate + 200)) return;                 // paused, sought or changed meanwhile: look again
+      if (now !== seg || !(l > 310 && l < LEAD * rate + 200)) return;               // paused, sought, or too late: then followAds jumps from inside the ad
       leaving = true;
       try { seg.transitionToNextSegment({ transitionType: 'PROGRESS_OCCURRED' }); } finally { leaving = false; }   // what Hulu does itself 0.3 s before the break [@2110260]
     }), Math.max(0, (left - LEAD * rate) / rate));
