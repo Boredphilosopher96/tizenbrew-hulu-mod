@@ -542,7 +542,7 @@
       return out;
     };
   }
-  trap('_configurePlayer', { hook: 'seek', wrap: function (orig) {     // platform player, before it gets a stream [@1783260]
+  trap('_loadTwo', { hook: 'seek', wrap: function (orig) {     // platform player, start of every load; not overridden by the TV's subclass
     return function () { guard('engine', function () { patchEngine(engineOf(this)); }).call(this); return orig.apply(this, arguments); };
   } });
   function setupSent() {        // from the appender's own stage log
