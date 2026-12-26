@@ -50,4 +50,7 @@ If "ad breaks" is listed under *Hooks missing*, Hulu has changed its app. The mo
 
 This relies on method names inside Hulu's app (written against 1.190.0) and can stop working when Hulu updates it.
 
+Used on one 2025 Samsung TV with Tizen 10. TizenBrew supports Tizen 3.0 (2017) and newer, and the mod checks for TV features
+before using them, but it has not been tried on any other version. Hulu's app may itself not run on older TVs.
+
 Not affiliated with Hulu, Disney or Samsung. MIT licence.
