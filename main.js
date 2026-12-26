@@ -253,6 +253,8 @@
         if (cfg.plain) return orig.apply(this, arguments);
         try {
           var mode = modeOf(this);
+          // Our own skip of a promo must not carry over to ads the viewer wants to see (Hulu passes the flag down the break).
+          if (pass && e && e.shouldSkipPod && mode !== 'auto' && (askedPod === null || askedPod !== rawSeg(this).pod_id)) e = Object.assign({}, e, { shouldSkipPod: false });
           skip = !!(e && e.shouldSkipPod) || mode === 'auto' && cfg.skipMethod !== 'fast' && !atEdge(this);
           if (skip) {
             e = Object.assign({}, e, { shouldSkipPod: true });
