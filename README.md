@@ -17,7 +17,7 @@ Channel Up / Down no longer page through Hulu's live guide.
 ## Features
 
 - **Ad breaks:** skip automatically, ask, or play. Promos and bumpers have their own setting.
-- **Skip method:** by default ads are fast-forwarded silently behind a cover, because jumping out of an ad can break the sound on some TVs. You can choose Jump instead.
+- **Skip method:** breaks are jumped, about half a second before they start. If Hulu reaches the ad first, it is muted and covered for a moment and then jumped. *Fast-forward* is the slower alternative.
 - **Live TV:** ads are passed when you are far enough behind live, otherwise muted. They cannot be skipped at the live edge.
 - **Intros and recaps:** skip automatically, show Hulu's button, or hide it. Needs Hulu's own markers.
 - **End credits:** optionally go straight to the next episode of the same series.
@@ -38,10 +38,11 @@ If a title fails, the same screen shows what was playing and, where possible, a 
 
 | Setting | What it does |
 | --- | --- |
-| Sound | *Stereo AAC* asks Hulu for AAC only, without Dolby |
+| Sound | *Automatic* is Hulu's own choice, with Dolby. *Stereo AAC* asks for AAC only |
 | Video | *Safe* asks for H.264 up to 1080p without HDR |
-| Jump fix | How the player is reset when you rewind, fast-forward or jump: *Automatic* gives it new buffers, *Re-send audio setup* keeps them |
 | Plain mode | Turns off every playback feature, to check whether the mod causes a problem |
+
+If every title fails with "audio error during playing", the cause is the TizenBrew app, not this mod: the standard build cannot play protected sound. It needs a TizenBrew build with protected playback enabled.
 
 If "ad breaks" is listed under *Hooks missing*, Hulu has changed its app. The mod then leaves playback alone until it is updated.
 

@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.1';
+  var VERSION = '1.0.2';
   var isTop = false;
   try { isTop = window.top === window.self; } catch (e) { isTop = false; }
   if (!isTop) return;                                   // TizenBrew injects into every frame
@@ -24,6 +24,8 @@
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function clean(s, max) {                              // short; never any paths, query strings, tokens or ids
     s = String(s === undefined || s === null ? '' : s).replace(/(https?:\/\/[^\/\s"')]+)[^\s"')]*/g, '$1').replace(/[?#][^\s"')]*/g, '')
+      .replace(/[^\s"'<>(),;:=]+@[^\s"'<>(),;]+/g, '<email>').replace(/\b(Bearer|Basic)\s+[^\s"',;]+/gi, '$1 <hidden>').replace(/\beyJ[\w.-]{10,}/g, '<hidden>')
+      .replace(/([\w-]*(?:token|auth|secret|passw|cookie|session|email|user_?id|profile_?id|api_?key)[\w-]*["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"',;&})]+)/gi, '$1<hidden>')
       .replace(/[0-9a-f]{8}-[0-9a-f-]{20,}|[0-9a-f]{16,}/gi, '#').replace(/\s+/g, ' ');
     max = max || 170;
     return s.length > max ? s.slice(0, max - 3) + '...' : s;
@@ -53,29 +55,37 @@
     adMode: 'auto', promoMode: 'auto', liveMute: true, hidePauseAds: true,
     introMode: 'auto', recapMode: 'ask', creditsMode: 'off', stillWatching: true,
     speed: 1, speedStep: 0.25, maxBitrate: 0,
-    skipMethod: 'fast', fastRate: 4, jumpFix: 'rebuild',                   // how an ad is passed: see 'passing an ad' below
+    skipMethod: 'jump', fastRate: 4,                                       // how an ad is passed: see 'passing an ad' below
     audio: 'auto', video: 'auto', plain: false,
     clock: false, clock12: true, clockHidePlaying: false,
     dim: true, dimAfter: 60, dimLevel: 0.7, toasts: true, stats: false
   };
-  var cfg = Object.assign({}, DEFAULTS), listeners = {};
+  // The only values a saved setting may have; anything else falls back to the default.
+  var SKIP = ['auto', 'ask', 'off'], VALID = {
+    adMode: SKIP, promoMode: SKIP, introMode: SKIP, recapMode: SKIP, creditsMode: ['auto', 'off'],
+    speedStep: [0.05, 0.1, 0.25, 0.5], maxBitrate: [0, 10000000, 6000000, 3000000], skipMethod: ['jump', 'fast'], fastRate: [2, 4, 8, 16],
+    audio: ['auto', 'aac'], video: ['auto', 'safe'], dimAfter: [15, 30, 60, 180, 300], dimLevel: [0.5, 0.7, 0.9]
+  };
+  var FORMAT = 2, cfg = Object.assign({}, DEFAULTS), listeners = {};
   try {
     var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
-    Object.keys(DEFAULTS).forEach(function (k) { if (typeof saved[k] === typeof DEFAULTS[k]) cfg[k] = saved[k]; });
+    // 1.0.1 and test builds saved workarounds for a sound fault that was TizenBrew's, not Hulu's: start those afresh once.
+    if (saved && saved.format !== FORMAT) ['skipMethod', 'fastRate', 'audio', 'video', 'plain'].forEach(function (k) { delete saved[k]; });
+    Object.keys(DEFAULTS).forEach(function (k) { if (saved && typeof saved[k] === typeof DEFAULTS[k] && (!VALID[k] || VALID[k].indexOf(saved[k]) >= 0)) cfg[k] = saved[k]; });
   } catch (e) { modErr('settings', e); }
   cfg.speed = Math.min(2, Math.max(0.5, cfg.speed)) || 1;
   function setCfg(k, v) {
     cfg[k] = v;
-    try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) { modErr('save', e); }
+    try { localStorage.setItem(KEY, JSON.stringify(Object.assign({ format: FORMAT }, cfg))); } catch (e) { modErr('save', e); }
     (listeners[k] || []).forEach(function (f) { guard('cfg ' + k, f)(v); });
   }
   function onCfg(k, f) { (listeners[k] = listeners[k] || []).push(f); }
 
   var count = { ads: 0, ms: 0, totalAds: 0, totalMs: 0 };
-  try { Object.assign(count, JSON.parse(localStorage.getItem(TOTAL) || '{}')); count.ads = 0; count.ms = 0; } catch (e) { /* fresh */ }
-  function countAd(ms) {
+  try { var old = JSON.parse(localStorage.getItem(TOTAL) || '{}') || {}; count.totalAds = Number(old.totalAds) || 0; count.totalMs = Number(old.totalMs) || 0; } catch (e) { /* fresh */ }
+  function countAds(n, ms) {
     ms = Number(ms) || 0;
-    count.ads++; count.ms += ms; count.totalAds = (count.totalAds || 0) + 1; count.totalMs = (count.totalMs || 0) + ms;
+    count.ads += n; count.ms += ms; count.totalAds = (count.totalAds || 0) + n; count.totalMs = (count.totalMs || 0) + ms;
     try { localStorage.setItem(TOTAL, JSON.stringify({ totalAds: count.totalAds, totalMs: count.totalMs })); } catch (e) { /* full */ }
   }
 
@@ -173,7 +183,7 @@
   // Hulu's classes live in a closed webpack bundle. Its compiled classes do `proto.method = function`, so a
   // temporary setter on Object.prototype for a unique method name hands us the class as it is defined. Setters are
   // non-enumerable, step aside for anything else, and are all removed as soon as the bundle has finished evaluating.
-  var hooks = {}, LABEL = { ads: 'ad breaks', adChoice: 'ad choice', psm: 'player state', control: 'playback control', skip: 'intro/recap', idle: 'still watching', pauseAd: 'pause ads', settings: 'app settings', caps: 'format choice', seek: 'seek repair' };
+  var hooks = {}, LABEL = { ads: 'ad breaks', adChoice: 'ad choice', psm: 'player state', control: 'playback control', skip: 'intro/recap', idle: 'still watching', pauseAd: 'pause ads', settings: 'app settings', caps: 'format choice', seek: 'seek log' };
   Object.keys(LABEL).forEach(function (k) { hooks[k] = null; });   // null = waiting, true = found, false = missing
   var bundleSeen = false, traps = {};
   var psm = null, pc = null, settings = null, PassiveProto = null;
@@ -221,15 +231,16 @@
     var t = rawSeg(seg).content_type;
     return t === 1 || t === 3 || t === 4 || t === 8 ? cfg.promoMode : cfg.adMode;
   }
-  var lastPod = { id: null, at: 0 };
-  function noteSkip(seg) {
-    var s = rawSeg(seg), now = Date.now();
-    countAd(s.duration);
-    if (lastPod.id !== s.pod_id || now - lastPod.at > 4000) {
-      var ms = s.group_total_break_duration || s.duration || 0;
-      toast('Skipped ad break' + (ms > 0 ? ' (' + Math.round(ms / 1000) + ' s)' : ''));
-    }
-    lastPod.id = s.pod_id; lastPod.at = now;
+  // One skip = one 'pass'. It is only counted and announced once the show is really playing again: see tickPass.
+  var pass = null;
+  function noteSkip(seg, to) {
+    var s = rawSeg(seg), name = seg.stateName || s, now = Date.now();
+    var from = seg.getLinearStart && seg.getLinearStart(), end = seg.getLinearEnd && seg.getLinearEnd();
+    if (!pass) pass = { at: now, seen: now, from: from, end: end, to: to || null, back: null, names: [], ms: 0, tries: 0, first: !playerActive(), left: playhead(), moved: false };
+    if (pass.names.indexOf(name) >= 0) return;
+    pass.names.push(name); pass.ms += Number(s.duration) || 0;
+    if (from < pass.from) pass.from = from;
+    if (end > pass.end) pass.end = end;
   }
   trap('onEnterBreak', {
     hook: 'ads',
@@ -242,9 +253,13 @@
         if (cfg.plain) return orig.apply(this, arguments);
         try {
           var mode = modeOf(this);
-          skip = mode === 'auto' && cfg.skipMethod !== 'fast' || !!(e && e.shouldSkipPod);
-          if (skip) { noteJump(); e = Object.assign({}, e, { shouldSkipPod: true }); noteSkip(this); act('ad jumped' + (video ? ' at ' + secs(video.currentTime) : ' before start')); }
-          else if (mode === 'ask') askSkip(this);
+          skip = !!(e && e.shouldSkipPod) || mode === 'auto' && cfg.skipMethod !== 'fast' && !atEdge(this);
+          if (skip) {
+            e = Object.assign({}, e, { shouldSkipPod: true });
+            noteSkip(this); noteJump();
+            if (e.returnSegmentPosition !== undefined && e.returnSegmentPosition !== null) pass.back = e.returnSegmentPosition;
+          } else if (mode === 'ask') askSkip(this);
+          else if (mode === 'auto' && cfg.skipMethod !== 'fast') { if (this.getLinearEnd() > 0) holdAd(video, 'pass', this.getLinearEnd()); }     // followAds jumps once the ad's player is up
         } catch (err) { modErr('ad enter', err); }
         return orig.call(this, e);
       };
@@ -268,7 +283,7 @@
         this.returnSegmentName = e && e.returnSegmentName;
         this.returnSegmentPosition = e && e.returnSegmentPosition;
         this.startBreakGracePeriod();
-        noteSkip(this);
+        noteSkip(this); noteJump();
         return PassiveProto.skipAdAndJumpToNextSegment.call(this, { transitionType: 'START_SEGMENT', shouldSkipPod: true });
       };
       return true;
@@ -299,15 +314,29 @@
       p.playerStateDidChange = function (type, d) {
         pc = this;
         if (type === 'PLAYBACK_FAILED') guard('failed', onFailed)(d);
+        if (type === 'PLAYBACK_COMPLETED' && pass) guard('completed', passDone)(pass);
         var r = orig.apply(this, arguments);
-        if (type === 'PLAYBACK_END_CREDITS_HIT' && cfg.creditsMode === 'auto' && !cfg.plain) setTimeout(guard('credits', skipCredits), 0);
+        if (type === 'PLAYBACK_END_CREDITS_HIT' && cfg.creditsMode === 'auto' && !cfg.plain && run.secs >= 3 && creditsDone !== run.id) setTimeout(guard('credits', skipCredits), 0);
         return r;
       };
       return true;
     }
   });
+  // Only when the show has played into its credits by itself (not after scrubbing or resuming there), once per title.
+  var run = { id: null, at: null, secs: 0 }, creditsDone = null;
+  function trackRun() {         // seconds of uninterrupted show, on Hulu's content clock, which does not include ads
+    var id = psm && psm.getContextValue('contentId') || null, at = psm && psm.getContextValue('watchedProgress');
+    if (id !== run.id) run = { id: id, at: null, secs: 0 };
+    if (typeof at !== 'number') return;
+    var d = run.at === null ? 0 : (at - run.at) / 1000;
+    if (d < 0 || d > 3.5) run.secs = 0; else run.secs += d;
+    run.at = at;
+  }
   function skipCredits() {      // only to the next episode of the same series, and only if autoplay is on in the profile
     if (!pc || pc.isLive() || !pc.getEntityController().isAutoplaySameSeries()) return;
+    var ent = pc.getEntityController(); ent = ent.getCurrentEntity ? ent.getCurrentEntity() : ent.currentEntity;
+    if (ent && typeof ent.isAutoSkipCreditsCancelled === 'function' && ent.isAutoSkipCreditsCancelled()) return;   // viewer chose to watch them
+    creditsDone = run.id;
     var v = pc.getViewDelegate();
     toast('Skipped credits');
     if (v && typeof v.playNext === 'function') v.playNext('UPNEXT_SELECTION'); else pc.playUpNextEntity('UPNEXT_SELECTION');
@@ -357,7 +386,7 @@
   });
   // --- formats Hulu is asked for: overridePlaybackConfig(config, player) [@1776853], run for every playlist request.
   // Stock behaviour: EC-3 (Dolby Digital Plus) is listed whenever the browser claims to support it [@1778104], AAC always.
-  // "Stereo AAC" removes EC-3 from the list, exactly as Hulu does itself for video tiles [@1997800]. "Safe video" uses
+  // "Stereo AAC" (a manual choice for unusual sound set-ups) removes EC-3 from the list, exactly as Hulu does itself for video tiles [@1997800]. "Safe video" uses
   // Hulu's own settings for no HEVC, no HDR and at most 1080p. Both only ever ask for less; DRM fields are not touched.
   var declared = '';
   trap('overridePlaybackConfig', {
@@ -453,7 +482,7 @@
     var now = Date.now(), n = parts.length;
     return {
       why: why, now: n ? partText(parts[n - 1]) : 'nothing had loaded', before: n > 1 ? partText(parts[n - 2]) : 'none', played: secs(playedAll), drm: drmNow || 'not started',
-      acts: acts.map(function (x) { return x.text + ' (' + secs((now - x.at) / 1000) + ' earlier)'; }).reverse().join('; ') + setupSent() || 'none'
+      acts: acts.map(function (x) { return x.text + ' (' + secs((now - x.at) / 1000) + ' earlier)'; }).reverse().join('; ')  || 'none'
     };
   }
   function onVideoError(v) {    // runs in the capture phase, so before Hulu's own handler
@@ -468,7 +497,6 @@
     failure.code = type + (x && x.category ? ' ' + x.category + '/' + x.classification : '');
     failure.why2 = why;
   }
-  function near() { return seekLog && Date.now() - seekLog.at < 30000; }
   function onFailed(d) {
     info.playError = clean([d && d.vx_code, d && d.title, d && (d.debugMessage || d.message)].filter(Boolean).join(' - '), 600);
     if (!failure) failure = snapshot(info.playError);
@@ -477,15 +505,16 @@
     offer = null;
     failure.done = true; failure.asset = parts.length ? parts[parts.length - 1].asset : null;
     if (lastPass && Date.now() - lastPass.at < 30000 && decode) {        // it broke right after we passed an ad: that comes first
-      if (lastPass.how !== 'fast' && cfg.skipMethod !== 'fast') offer = { key: 'skipMethod', value: 'fast', text: 'This broke right after jumping over an ad. Press OK to fast-forward through ads instead.', done: 'Ads will be fast-forwarded. Start the title again.' };
+      if (lastPass.how !== 'fast' && cfg.skipMethod !== 'fast' && !audio) offer = { key: 'skipMethod', value: 'fast', text: 'This broke right after jumping over an ad. Press OK to fast-forward through ads instead.', done: 'Ads will be fast-forwarded. Start the title again.' };
       else if (lastPass.how === 'fast' && cfg.fastRate > 2) offer = { key: 'fastRate', value: 2, text: 'This broke while fast-forwarding an ad. Press OK to use a lower speed.', done: 'Ads will be passed at 2x. Start the title again.' };
       else if (lastPass.how === 'fast') offer = { key: 'adMode', value: 'off', text: 'This broke while fast-forwarding an ad. Press OK to let ads play.', done: 'Ads will play. Start the title again.' };
-    } else if (hooks.caps === true) {
-      if (audio && cfg.audio !== 'aac') offer = { key: 'audio', value: 'aac', text: 'The TV could not decode the sound. Press OK to use stereo AAC sound from now on.', done: 'Stereo AAC sound is on. Start the title again.' };
-      else if (decode && !audio && cfg.video !== 'safe') offer = { key: 'video', value: 'safe', text: 'The TV could not decode this video. Press OK to use Safe video from now on.', done: 'Safe video is on. Start the title again.' };
+    } else if (hooks.caps === true && decode && !audio && cfg.video !== 'safe') {
+      offer = { key: 'video', value: 'safe', text: 'The TV could not decode this video. Press OK to use Safe video from now on.', done: 'Safe video is on. Start the title again.' };
     }
-    if (!offer && decode && near() && !cfg.plain && cfg.jumpFix !== 'off') offer = cfg.jumpFix === 'rebuild' ? { key: 'jumpFix', value: 'init', text: 'This broke right after a jump. Press OK to try the second jump fix.', done: 'Jump fix changed. Start the title again.' } : null;
-    failure.advice = offer ? offer.text : cfg.plain ? 'Failed in Plain mode, so ad skipping and the other features are not the cause.' : 'To rule this module out: menu, Compatibility, Plain mode on, then try again.';
+    // Stock TizenBrew cannot play protected sound in any app, whatever the format; no setting here changes that.
+    var sealed = audio && decode && / encrypted/.test(failure.now.split('|')[0]);
+    if (sealed) offer = null;
+    failure.advice = offer ? offer.text : sealed ? 'The TV refused protected sound. The standard TizenBrew app cannot play it: install the TizenBrew build with protected playback.' : cfg.plain ? 'Failed in Plain mode, so ad skipping and the other features are not the cause.' : 'To rule this module out: menu, Compatibility, Plain mode on, then try again.';
     setTimeout(function () { ui.showDiag(false); }, 700);
   }
   function takeOffer() { var o = offer; offer = null; if (failure) failure.advice = o.done; setCfg(o.key, o.value); ui.hideDiag(); toast(o.done, 7000, true); }
@@ -497,11 +526,80 @@
   function isLive() { try { return !!(psm && psm.isLive()); } catch (e) { return false; } }
   function inAd(seg) { try { return !!(seg && seg.isBreak() && seg.isPlaying()); } catch (e) { return false; } }
 
-  // --- passing an ad. On the TV, seeking out of an ad breaks the sound decoder, while an ad that simply ends does not.
-  // 'fast'  = no seek at all: mute, cover the picture, play the ad faster and let Hulu change over by itself (default)
-  // 'jump'  = Hulu's own skip, which seeks (see 'seek repair')
+  // --- passing an ad
+  // 'jump'  = Hulu's own skip (default). A break in the middle of a show is left BEFORE Hulu reaches it: Hulu gives every
+  //           ad a new player, and a seek while that player is being built can hang for good. Seen on a Tizen 10 TV.
+  // 'fast'  = no seek at all: mute, cover the picture, play the ad faster and let Hulu change over by itself
   var lastPass = null;
   function noteJump() { lastPass = { at: Date.now(), how: 'jump' }; }
+  function playerActive() { try { return !!psm.getPlayer().isActive(); } catch (e) { return false; } }
+  function playhead() { try { return psm.getPlayer().getPlayhead(); } catch (e) { return NaN; } }     // ms, Hulu's clock including ads
+  function atEdge(seg) {        // Hulu's player is at this break already, so its ad player is being built right now
+    if (leaving || !playerActive()) return false;                  // nothing loaded yet: an ad before the show is simply never loaded
+    var ph = playhead();
+    return ph >= seg.getLinearStart() - 400 && ph < seg.getLinearEnd();
+  }
+  var early = null, leaving = false, LEAD = 450;          // ms before the break
+  function breakAhead(seg) {    // ms of show left before a break we skip, or NaN
+    var v = video;
+    if (hooks.ads !== true || cfg.plain || cfg.skipMethod === 'fast' || pass || !v || v.paused || v.seeking || v.readyState < 3 || isLive()) return NaN;
+    if (!seg || seg.className !== 'ContentSegment') return NaN;
+    var next = psm.states[seg.getNextSegmentName()];
+    if (!next || !/^(Passive|Interactive)BreakSegment$/.test(next.className) || modeOf(next) !== 'auto') return NaN;
+    return seg.getLinearEnd() - playhead();
+  }
+  function leaveEarly() {       // 10 times a second; the exact moment is then timed
+    var seg = curSeg(), left = breakAhead(seg), rate = Math.max(1, video && video.playbackRate || 1);
+    if (early || !(left > 310 && left < 1500 * rate)) return;
+    early = seg;
+    setTimeout(guard('leave early', function () {
+      early = null;
+      var now = curSeg(), l = breakAhead(now);
+      if (now !== seg || !(l > 0 && l < LEAD * rate + 200)) return;                 // paused, sought or changed meanwhile: look again
+      leaving = true;
+      try { seg.transitionToNextSegment({ transitionType: 'PROGRESS_OCCURRED' }); } finally { leaving = false; }   // what Hulu does itself 0.3 s before the break [@2110260]
+    }), Math.max(0, (left - LEAD * rate) / rate));
+  }
+  // Follow every jump until the show plays. If the picture is still in the ad, or nothing plays, ask Hulu's player once more.
+  function passTarget(seg) {
+    var base = seg.getLinearStart(), at = pass.back === null ? null : Number(pass.back) - Number(seg.getCoreStart());
+    return at > 0 ? base + at : base;
+  }
+  function tickPass() {         // 10 times a second
+    if (!pass) return;
+    var p = pass, now = Date.now(), seg = curSeg(), v = video, cls = seg && seg.className || '', ph = playhead();
+    var gap = now - p.seen; p.seen = now;
+    if (cls === 'Complete') { passDone(p); return; }
+    if (!seg && p.first && now - p.at < 20000 && !cfg.plain) return;                 // Hulu's player is only just being made
+    if (p.moved || !seg || cfg.plain || /^(Ready|Reset|StopVideo|Failure|PlayerUnmounted|Initialize|.*LoadPlaylist)$/.test(cls) && now - p.at > 1000 || now - p.at > 90000) { endPass(p, cls || 'left the player'); return; }
+    if (/Paused$/.test(cls)) { p.at += gap; return; }
+    if (!(p.from >= 0 && p.end > p.from) || p.to !== null && !(p.to >= 0)) { endPass(p, 'break times unreadable'); return; }      // never seek or mute on a guess
+    if (p.to === null && seg.isPlaying && seg.isPlaying() && seg.getLinearStart && !(seg.isBreak() && p.names.indexOf(seg.stateName) >= 0)) p.to = passTarget(seg);
+    if (p.to === null && inAd(seg) && now - p.at > 2000) p.to = p.end;              // Hulu did not leave the ad: treat it as a failed jump
+    if (p.to === null || !v || !(ph >= 0)) return;
+    if (p.gaveUp && now - p.at > p.end - p.from + 5000) { endPass(p, 'gave up'); return; }       // whatever happens, the mute ends
+    var there = ph >= p.to - 500, away = !p.first && ph < p.left - 500, runs = v.readyState >= 3 && !v.seeking && !v.paused, age = now - p.at;
+    if (away) { endPass(p, 'viewer moved back'); return; }
+    if (there) {
+      if (hold && hold.kind === 'pass') releaseAd();
+      if (p.gaveUp) { pass = null; return; }
+      if (runs) { if (p.mark === undefined || ph < p.mark) p.mark = ph; else if (ph > p.mark + 150) { passDone(p); return; } } else p.mark = undefined;
+    } else if (ph >= p.from - 50 && runs && age > 700) holdAd(v, 'pass', p.to);      // ad still on screen: at least keep it quiet
+    if (p.gaveUp) return;
+    var stuck = !there && runs ? 3000 : !runs ? (p.first ? 20000 : 6000) : 0;
+    if (!stuck || age < stuck) return;
+    if (p.tries++) { p.gaveUp = true; act('jump failed'); ui.cover(null); if (runs) toast('This ad cannot be skipped. Muted instead.', 4000); else { endPass(p, 'player stuck'); toast('Hulu\'s player is stuck. Press Back and start the title again.', 10000, true); } return; }
+    p.at = now; act('jump repeated');
+    psm.getPlayer().seekTo(p.to);
+  }
+  function passDone(p) {
+    pass = null;
+    countAds(p.names.length, p.ms); p.took = Date.now() - p.at; lastDone = { ads: p.names.length, took: p.took, tries: p.tries };
+    act('jumped over ' + p.names.length + ' ad' + (p.names.length > 1 ? 's' : ''));
+    toast('Skipped ad break' + (p.ms > 0 ? ' (' + Math.round(p.ms / 1000) + ' s)' : ''));
+  }
+  function endPass(p, why) { pass = null; if (hold && hold.kind === 'pass') releaseAd(); lastDone = { ads: 0, why: why, tries: p.tries }; }
+  var lastDone = null;
   function jumpPod(seg) {
     seg.onEnterBreak({ shouldSkipPod: true, returnSegmentName: seg.returnSegmentName, returnSegmentPosition: seg.returnSegmentPosition });
   }
@@ -510,13 +608,12 @@
     while (last && !last.isPodLastBreak() && n++ < 60) last = psm.states[last.getNextSegmentName()];
     return last && last.isPodLastBreak && last.isPodLastBreak() ? last : null;
   }
-  // --- seek repair. When ad and show have similar audio, Hulu keeps the same media buffers for a seek: it empties them
-  // and re-sends the audio setup (init segment) only if the wanted version differs from the last one sent
-  // [SourceBuffer appender @565027, @571011]. The show's setup was usually sent before the seek, so it is not sent again.
-  // 'rebuild' = fresh buffers for every seek, through Hulu's own path for seeking after a stream has ended
-  //             (PlaybackManager.seek [@582862] looks at one flag); 'init' = same buffers, but always re-send the setup.
+  // --- seeks, for the diagnostics page only
   var seekLog = null, engineSeen = new WeakSet();
-  function unitName(u) { return !u ? '?' : /ad/i.test(u.detail && u.detail.segmentType && u.detail.segmentType.value || u.detail && u.detail.assetIdentifier && u.detail.assetIdentifier.value || '') ? 'ad' : 'show'; }
+  function unitName(u) {        // period ids are ad-1-0, content-1, ...; live periods carry a type instead
+    var t = u && u.detail && u.detail.segmentType && u.detail.segmentType.value;
+    return !u ? '?' : /^ad\b/i.test(t || u.id || '') ? 'ad' : 'show';
+  }
   function patchEngine(p) {     // p = Hulu's DASH player; every seek, theirs or ours, ends in its _seek(position) [@676753]
     var proto = p && Object.getPrototypeOf(p);
     while (proto && !has(proto, '_seek')) proto = Object.getPrototypeOf(proto);
@@ -527,14 +624,10 @@
     if (typeof prep === 'function') proto._prepareForPlay = function () { guard('sound track', preferAac)(this); return prep.apply(this, arguments); };
     hooks.seek = true;
     proto._seek = function (pos) {
-      var pl = this._player, m = pl && pl.playbackManager, ms = m && m._mediaSource, from = this._period, mode = cfg.plain ? 'off' : cfg.jumpFix;
-      guard('seek repair', function () {
-        if (!m || typeof m._reopenMediaSourceForCurrDecoder !== 'function') return;
-        if (mode === 'rebuild') m._currStreamTerminated = true;
-        if (mode === 'init') [m._audioDashAppender, m._videoDashAppender].forEach(function (a) { if (a) a._lastRepIntoSourceBuffer = null; });
-      })();
+      var pl = this._player, m = pl && pl.playbackManager, ms = m && m._mediaSource, from = this._period;
       var out = orig.apply(this, arguments);
       guard('seek log', function () {
+        if (pass && pass.to !== null && Math.abs(pos.getPositionInContent() * 1000 - pass.to) > 1500) pass.moved = true;      // not our seek: the viewer's
         var now = this._player, m2 = now && now.playbackManager;
         seekLog = { at: Date.now(), m: m2, path: !pl || !now ? 'no player yet' : now !== pl ? 'new player' : m2 && m2._mediaSource !== ms ? 'new buffers' : 'same buffers' };
         act((lastPass && Date.now() - lastPass.at < 1500 && lastPass.how === 'jump' ? 'module' : 'Hulu') + ' seek ' + unitName(from) + (from !== pos.unit ? ' > ' : ' = ') + unitName(pos.unit) + ' to ' + secs(pos.getPositionInContent()) + ', ' + seekLog.path);
@@ -545,33 +638,29 @@
   trap('_loadTwo', { hook: 'seek', wrap: function (orig) {     // platform player, start of every load; not overridden by the TV's subclass
     return function () { guard('engine', function () { patchEngine(engineOf(this)); }).call(this); return orig.apply(this, arguments); };
   } });
-  function setupSent() {        // from the appender's own stage log
-    var a = seekLog && seekLog.m && seekLog.m._audioDashAppender, st = a && a._stages && a._stages.join(' ');
-    return !st ? '' : st.slice(st.lastIndexOf('reset')).indexOf('append_init') >= 0 ? ', audio setup sent after the seek' : ', audio setup NOT sent after the seek';
-  }
-
-  var ask = null, askedFast = null;    // askedFast = the pod the viewer chose to skip
+  var ask = null, askedPod = null;                      // askedPod = the pod the viewer chose to skip
   function askSkip(seg) {
-    if (ask && ask.pod === rawSeg(seg).pod_id && Date.now() < ask.until) return;
-    if (askedFast !== null && askedFast === rawSeg(seg).pod_id) return;
-    ask = { pod: rawSeg(seg).pod_id, until: Date.now() + 12000 };
-    toast('Ad break - press OK to skip', 12000, true);
+    if (askedPod !== null && askedPod === rawSeg(seg).pod_id) return;
+    ask = { seg: seg, until: Date.now() + 12000 };
+    ui.prompt('Ad break - press OK to skip');
   }
   function askActive() { return !!ask && Date.now() < ask.until && inAd(curSeg()); }
-  function askAccept() {
-    var seg = curSeg();
-    ask = null; ui.clearToast();
-    if (cfg.skipMethod === 'fast') { askedFast = rawSeg(seg).pod_id; followAds(video); } else jumpPod(seg);
+  function askEnd() { ask = null; ui.prompt(null); }
+  function tickAsk() { if (ask && (Date.now() > ask.until || Date.now() > ask.until - 11000 && !inAd(curSeg()))) askEnd(); }   // never outlives the ad
+  function askAccept() {        // followAds does the rest, once the ad's player is ready
+    askedPod = rawSeg(curSeg()).pod_id; askEnd(); followAds(video);
   }
 
   var hold = null;              // while set, the picture's sound (and speed) is ours; always handed back by releaseAd
-  function holdAd(v, fast, end) {
+  function holdAd(v, kind, end) {     // 'fast' = play it faster, 'pass' = about to be jumped, 'live' = just quiet
+    var fast = kind === 'fast';
     if (!v) return;
-    if (hold && (hold.v !== v || hold.fast !== fast)) releaseAd();
+    if (hold && (hold.v !== v || hold.kind !== kind)) releaseAd();
     if (!hold) {
-      hold = { v: v, muted: v.muted, fast: fast, at: Date.now(), cap: cfg.fastRate, mark: null };
+      hold = { v: v, muted: v.muted, kind: kind, fast: fast, at: Date.now(), cap: cfg.fastRate, mark: null };
       v.muted = true;
-      if (!fast) toast('Live ad muted');
+      if (kind === 'live') toast('Live ad muted');
+      if (kind === 'pass') ui.cover(0);
     }
     hold.end = end || null; hold.seen = Date.now();
     applySpeed(v);
@@ -594,6 +683,7 @@
     return left > top * 0.8 ? top : left > 1.6 ? Math.min(2, top) : 1;
   }
   function tickHold() {         // 10 times a second, only while holding
+    if (hold && hold.kind === 'live' && !inAd(curSeg()) && Date.now() - hold.seen > 1500) releaseAd();
     if (!hold || !hold.fast) return;
     var seg = curSeg(), v = hold.v, now = Date.now(), left = adLeft();
     if (inAd(seg)) { hold.seen = now; lastPass = { at: now, how: 'fast' }; }
@@ -606,18 +696,25 @@
       hold.mark = null;
     }
   }
-  setInterval(guard('hold', tickHold), 100);
+  setInterval(guard('hold', function () { leaveEarly(); tickPass(); tickHold(); tickAsk(); }), 100);
 
-  var adTry = null, fastSeen = null;
+  var adTry = null, fastSeen = null, asked = null;
   function followAds(v) {
     if (hooks.ads !== true || cfg.plain) { releaseAd(); return; }                     // unknown app build: never touch playback
     var seg = curSeg();
+    if (pass) return;                                   // tickPass is in charge
     if (!inAd(seg)) {
-      if (seg && seg.isContentSegment && seg.isContentSegment()) { adTry = null; askedFast = null; }
-      if (!hold || !hold.fast) releaseAd();             // between two ads tickHold decides
+      if (seg && seg.isContentSegment && seg.isContentSegment()) { adTry = null; askedPod = null; if (hold && !hold.fast) releaseAd(); }
+      if (hold && hold.kind === 'pass') releaseAd();    // the others: tickHold decides, there are short gaps between two ads
       return;
     }
-    if (modeOf(seg) !== 'auto' && askedFast !== rawSeg(seg).pod_id) { releaseAd(); return; }
+    var chosen = askedPod !== null && askedPod === rawSeg(seg).pod_id;
+    if (modeOf(seg) !== 'auto' && !chosen) {
+      releaseAd();
+      if (modeOf(seg) === 'ask' && (!ask || ask.seg !== seg) && asked !== seg) { asked = seg; askSkip(seg); }      // also when Ask is chosen during an ad
+      return;
+    }
+    if (ask) askEnd();
     var now = Date.now(), live = seg.className === 'LiveBreakSegment';
     if (!live && seg.className !== 'PassiveBreakSegment') return;
     if (!adTry || adTry.seg !== seg) adTry = { seg: seg, at: now, tried: 0 };
@@ -625,31 +722,36 @@
     // A live ad can only be passed when the viewer is far enough behind live for its end to exist already.
     var can = end > 0 && (!live || edge && edge.end - end > 15000);
     if (can && cfg.skipMethod === 'fast') {
-      if (fastSeen !== seg) { fastSeen = seg; countAd(rawSeg(seg).duration); if (!hold) act('fast-forward started'); }
-      holdAd(v, true, end);
+      if (fastSeen !== seg) { fastSeen = seg; countAds(1, rawSeg(seg).duration); if (!hold) act('fast-forward started'); }
+      holdAd(v, 'fast', end);
       return;
     }
     if (live) {
       if (!adTry.tried && can) {
         adTry.tried = 1;
-        noteSkip(seg);
-        act('live ad jumped'); noteJump();
+        for (var x = seg, n = 0; x && n++ < 60; x = x === last ? null : psm.states[x.getNextSegmentName()]) noteSkip(x, end + 500);
+        noteJump();
         psm.seekTo({ seekTarget: end + 500, exemptFromBreak: true, seekSource: 'ad_skip' });
         return;
       }
-      if (cfg.liveMute && now - adTry.at > (adTry.tried ? 3000 : 0)) holdAd(v, false); else releaseAd();
+      if (cfg.liveMute) { holdAd(v, 'live'); hold.seen = now; } else releaseAd();
       return;
     }
-    if (cfg.skipMethod === 'fast') return;              // no known end: let it play
-    if (!adTry.tried && now - adTry.at >= 1000) { adTry.tried = 1; jumpPod(seg); }   // e.g. switched to Auto during an ad
-    else if (adTry.tried && now - adTry.at > 4000 && end) holdAd(v, true, end);
+    if (cfg.skipMethod === 'fast' || adTry.tried) return;                             // no known end, or tried already: let it play
+    if (!(end > 0)) return;
+    // Already inside the ad: wait until its player really runs, quietly, then jump.
+    if (!v) return;
+    holdAd(v, 'pass', end);
+    var ph = playhead(), ready = v.readyState >= 3 && !v.seeking && !v.paused && ph > seg.getLinearStart() - 100 && ph < end;
+    if (!ready) adTry.ready = 0; else if (!adTry.ready) adTry.ready = now;
+    if (ready && now - adTry.ready >= 400 || !v.paused && now - adTry.at > 8000) { adTry.tried = 1; jumpPod(seg); }
   }
 
   // Speed: the app's decoder writes playbackRate on every load [@545036], so it is re-applied on ratechange.
   var seen = new WeakSet(), touched = new WeakSet(), budget = { t: 0, n: 0 };
   function applySpeed(v) {
     if (!v) return;
-    var want = hold && hold.v === v && hold.fast ? fastRate() : isLive() || cfg.plain ? 1 : cfg.speed;
+    var want = hold && hold.v === v && hold.fast ? fastRate() : isLive() || cfg.plain || hooks.psm === false ? 1 : cfg.speed;     // without the state hook live TV cannot be told apart
     if (want === 1 && !touched.has(v)) return;          // never set: leave ordinary playback alone
     if (Math.abs(v.playbackRate - want) < 0.001) return;
     var now = Date.now();
@@ -673,7 +775,7 @@
     ['ratechange', 'playing', 'loadeddata'].forEach(function (n) { v.addEventListener(n, guard(n, function () { if (v === video) applySpeed(v); })); });
     v.addEventListener('error', guard('media error', function () { if (v.error) onVideoError(v); }));
   }
-  onCfg('speed', function (s) { applySpeed(video); toast(isLive() ? 'Speed is fixed at 1x on live TV' : 'Speed ' + s + 'x'); });
+  onCfg('speed', function (s) { applySpeed(video); toast(isLive() ? 'Speed is fixed at 1x on live TV' : hooks.psm === false ? 'Speed is not available: Hulu changed its app' : 'Speed ' + s + 'x'); });
 
   // ---------------------------------------------------------------------- UI
   var GREEN = '#1ce783';
@@ -685,7 +787,7 @@
   }
   var FONT = 'font-family:Samsung One,SamsungOne,Roboto,Arial,sans-serif;';
   var ui = (function () {
-    var root, menuBox, diagBox, toastBox, clockBox, statsBox, dimBox, coverBox, coverText, toastTimer = 0;
+    var root, menuBox, diagBox, toastBox, clockBox, statsBox, dimBox, coverBox, coverText, promptBox, toastTimer = 0;
     var stack = [], open = false, diagOpen = false, diagAuto = false;
 
     function mount() {
@@ -702,7 +804,9 @@
         toastBox = el('div', 'display:none;position:fixed;left:50vw;bottom:9vh;transform:translateX(-50%);padding:1.8vh 2.4vw;background:rgba(11,12,15,.94);color:#fff;font-size:3vh;font-weight:600;border-left:.6vh solid ' + GREEN + ';border-radius:.8vh;white-space:nowrap;');
         diagBox = el('div', 'display:none;position:fixed;left:0;top:0;width:100vw;height:100vh;box-sizing:border-box;padding:3vh 3vw;background:#07090c;color:#fff;font-size:2.3vh;line-height:1.25;overflow:hidden;');
         menuBox = el('div', 'display:none;position:fixed;left:0;top:0;width:100vw;height:100vh;box-sizing:border-box;padding:5vh 14vw;background:rgba(7,9,12,.95);color:#fff;');
-        [coverBox, dimBox, clockBox, statsBox, toastBox, diagBox, menuBox].forEach(function (n) { root.appendChild(n); });
+        promptBox = el('div', 'display:none;position:fixed;left:50vw;bottom:18vh;transform:translateX(-50%);padding:1.8vh 2.4vw;background:rgba(11,12,15,.94);color:#fff;font-size:3vh;font-weight:600;border-left:.6vh solid ' + GREEN + ';border-radius:.8vh;white-space:nowrap;');
+        coverBox.style.zIndex = -1; promptBox.style.zIndex = -1;
+        [dimBox, clockBox, statsBox, toastBox, diagBox, menuBox, coverBox, promptBox].forEach(function (n) { root.appendChild(n); });
       }
       if (root.parentNode !== document.body) document.body.appendChild(root);
       return true;
@@ -714,7 +818,7 @@
     var ONOFF = [[true, 'On'], [false, 'Off']];
     function pick(label, key, opts, hint, need) { return { label: label, key: key, opts: opts, hint: hint, need: need }; }
     function speedRow() {
-      return { label: 'Playback speed', hint: 'Left / Right to change, OK for normal speed', value: function () { return cfg.speed + 'x'; },
+      return { label: 'Playback speed', hint: 'Left / Right to change, OK for normal speed. Live TV always plays at 1x.', value: function () { return hooks.psm === false ? 'Not available' : cfg.speed + 'x'; },
         move: function (dir) {
           var s = Math.round((cfg.speed + dir * cfg.speedStep) * 100) / 100;
           setCfg('speed', Math.min(2, Math.max(0.5, s)));
@@ -730,7 +834,7 @@
           { label: 'Intros, credits, prompts', page: 'skips' },
           { label: 'Speed and quality', page: 'play' },
           { label: 'Clock and screen', page: 'screen' },
-          { label: 'Compatibility', page: 'compat', value: function () { return cfg.plain ? 'Plain mode' : [cfg.audio === 'aac' && 'Stereo', cfg.video === 'safe' && 'Safe video'].filter(Boolean).join(', '); } },
+          { label: 'Compatibility', page: 'compat', value: function () { return cfg.plain ? 'Plain mode' : [cfg.audio === 'aac' && 'Stereo sound', cfg.video === 'safe' && 'Safe video'].filter(Boolean).join(', '); } },
           pick('Playback stats on screen', 'stats', ONOFF),
           { label: 'Diagnostics', hint: 'Channel Down or Blue also opens this', ok: function () { close(); showDiag(false); } }
         ];
@@ -739,7 +843,7 @@
         return [
           hooks.ads === false && { label: 'Ad skipping is off: Hulu changed its app', info: true, hint: 'Playback is left untouched. The module needs an update.' },
           pick('Ad breaks', 'adMode', SKIP3, '"Ask me" shows a prompt; press OK to skip', 'ads'),
-          pick('Skip method', 'skipMethod', [['fast', 'Automatic (fast-forward)'], ['jump', 'Jump']], 'Jump is instant. Fast-forward is slower, but never jumps.', 'ads'),
+          pick('Skip method', 'skipMethod', [['jump', 'Jump'], ['fast', 'Fast-forward']], 'Jump is instant. Fast-forward is slower; try it if jumping causes trouble.', 'ads'),
           cfg.skipMethod === 'fast' && pick('Fast-forward speed', 'fastRate', [[2, '2x'], [4, '4x'], [8, '8x'], [16, '16x']], 'Silent, behind a cover. Lower it if ads get stuck.', 'ads'),
           pick('Promos and bumpers', 'promoMode', SKIP3, 'Hulu promos and notices before or after a show', 'ads'),
           pick('Mute live TV ads', 'liveMute', ONOFF, 'Live ads cannot be skipped unless you are behind live. Needs Ad breaks on automatic.', 'ads'),
@@ -765,10 +869,9 @@
       compat: { title: 'Compatibility', rows: function () {
         return [
           hooks.caps === false && { label: 'Sound and video choice is not available', info: true, hint: 'Hulu changed its app. The module needs an update.' },
-          hooks.caps !== false && { label: 'Sound', hint: 'Automatic allows Dolby sound. Stereo AAC is the safe choice. Applies from the next title.',
+          hooks.caps !== false && { label: 'Sound', hint: 'Automatic is Hulu\'s own choice, with Dolby. Applies from the next title.',
             value: function () { return cfg.audio === 'aac' ? 'Stereo AAC' : 'Automatic'; }, move: function () { setCfg('audio', cfg.audio === 'aac' ? 'auto' : 'aac'); }, ok: function () { this.move(); } },
           pick('Video', 'video', [['auto', 'Automatic'], ['safe', 'Safe (H.264, 1080p, no HDR)']], 'Use this if video will not decode. Applies from the next title.', 'caps'),
-          pick('Jump fix', 'jumpFix', [['rebuild', 'Automatic (new buffers)'], ['init', 'Re-send audio setup'], ['off', 'Off']], 'For errors after an ad jump, rewind or fast-forward. Applies at once.', 'seek'),
           pick('Plain mode', 'plain', ONOFF, 'Turns off ad skipping, speed and every other playback feature, to check whether they cause a problem.')
         ];
       } },
@@ -875,15 +978,16 @@
       line('Load error', info.loadError || info.bootError || 'none', !!(info.loadError || info.bootError));
       line('Mod error', info.modError || 'none', !!info.modError);
       line('Ads skipped', count.ads + ' this session, ' + count.totalAds + ' in total');
-      line('Settings', 'ads ' + cfg.adMode + '/' + cfg.skipMethod + (cfg.skipMethod === 'fast' ? ' ' + cfg.fastRate + 'x' : '') + ', jump fix ' + cfg.jumpFix + ', promos ' + cfg.promoMode + ', intro ' + cfg.introMode + ', recap ' + cfg.recapMode + ', speed ' + cfg.speed + 'x, sound ' + cfg.audio + ', video ' + cfg.video + ', plain ' + (cfg.plain ? 'ON' : 'off') + ', max ' + (cfg.maxBitrate ? cfg.maxBitrate / 1e6 + ' Mbps' : 'none'));
+      line('Settings', 'ads ' + cfg.adMode + '/' + cfg.skipMethod + (cfg.skipMethod === 'fast' ? ' ' + cfg.fastRate + 'x' : '') + ', promos ' + cfg.promoMode + ', intro ' + cfg.introMode + ', recap ' + cfg.recapMode + ', speed ' + cfg.speed + 'x, sound ' + cfg.audio + ', video ' + cfg.video + ', plain ' + (cfg.plain ? 'ON' : 'off') + ', max ' + (cfg.maxBitrate ? cfg.maxBitrate / 1e6 + ' Mbps' : 'none'));
       line('Browser', clean((/(Tizen [\d.]+)/.exec(navigator.userAgent) || ['', 'not Tizen'])[1] + ', Chrome ' + ((/Chrome\/(\d+)/.exec(navigator.userAgent) || /(\d+)\.\d+\.\d+\.\d+/.exec(navigator.userAgent) || ['', '?'])[1]) + ', ' + innerWidth + 'x' + innerHeight + ', ' + location.hostname));
       diagBox.appendChild(el('div', 'position:absolute;left:3vw;bottom:2.4vh;font-size:2.2vh;color:#8d96a3;', 'Channel Down / Blue / Back: close   |   Channel Up / Green: menu'));
       diagBox.style.display = 'block';
     }
+    function prompt(text) { if (!mount()) return; promptBox.style.display = text ? 'block' : 'none'; if (text) promptBox.textContent = text; }
     function cover(left) {        // null = off; otherwise seconds of ads left
       if (!coverBox) return;
       coverBox.style.display = left === null ? 'none' : 'block';
-      if (left !== null) coverText.textContent = left > 0 ? left + ' s of ads left' : 'Starting the show';
+      if (left !== null) coverText.textContent = left > 0 ? left + ' s of ads left' : '';
     }
     function showDiag(auto) { guard('probe', probe)(); close(); diagOpen = true; diagAuto = !!auto; drawDiag(); if (!mount()) diagOpen = false; }
     function hideDiag() { diagOpen = false; diagAuto = false; if (diagBox) diagBox.style.display = 'none'; }
@@ -911,7 +1015,7 @@
       setDisplay(dimBox, dimmed);
     }
     return { isOpen: function () { return open; }, show: show, close: close, key: key, render: render,
-      diagIsOpen: function () { return diagOpen; }, diagIsAuto: function () { return diagAuto; }, cover: cover, showDiag: showDiag, hideDiag: hideDiag, drawDiag: drawDiag,
+      diagIsOpen: function () { return diagOpen; }, diagIsAuto: function () { return diagAuto; }, cover: cover, prompt: prompt, showDiag: showDiag, hideDiag: hideDiag, drawDiag: drawDiag,
       toast: doToast, clearToast: clearToast, overlays: overlays };
   })();
   function toast(t, ms, force) { guard('toast', ui.toast)(t, ms, force); }
@@ -961,9 +1065,12 @@
       if (!window.hboot) return 'Hulu page did not load (network, or Hulu moved the app)';
       if (!window.hboot.bootstrap._manifest) return 'Hulu never started: TV network info did not arrive';
       if (!loaded()) return 'Hulu app file is still downloading';
+      if (crashed()) return 'Hulu could not start' + (info.jsError ? ': ' + info.jsError : '');
       if (document.getElementById('boot-page')) return 'Hulu is stuck on its splash screen';
       return 'Hulu shows nothing';
     }
+    // Hulu's own crash page, or an app file that threw before it defined its player
+    function crashed() { return /^\s*Load Failure/.test(document.body && document.body.innerText || '') || bundleSeen && hooks.psm === false && hooks.control === false && !!info.jsError && !document.querySelector('video'); }
     function watchErrors() {
       var b = window.hboot && window.hboot.bootstrap, orig = b && b.handleBootError;
       if (watching || typeof orig !== 'function') return;
@@ -985,14 +1092,14 @@
         window.tizenConnectionInfo = window.tizenConnectionInfo || { ethernet: null, wifi: null };
         window.onPageLoaded();
       }
-      if (loaded() && !info.bootError && !document.getElementById('boot-page') && document.body && document.body.innerText.trim()) {
+      if (loaded() && !info.bootError && !crashed() && !document.getElementById('boot-page') && document.body && document.body.innerText.trim()) {
         done = true;
         try { sessionStorage.removeItem(RELOAD); } catch (e) { /* private */ }
         if (ui.diagIsAuto()) ui.hideDiag();
         toast('Hulu mod ' + VERSION + (hooks.ads ? ' on' : ' on, but ad skipping is unavailable') + ' - Channel Up for menu', 6000);
         return;
       }
-      if (!warned && (age > 20000 || info.bootError)) { warned = true; ui.showDiag(true); }
+      if (!warned && (age > 20000 || info.bootError || crashed() && age > 3000)) { warned = true; ui.showDiag(true); }
     }
     return { check: check, report: function () { return done ? { ok: true, text: 'Hulu started' } : { ok: false, text: warned ? reason() : 'Hulu is starting' }; } };
   })();
@@ -1027,7 +1134,7 @@
     boot.check();
     video = findVideo();
     if (video) { attach(video); applySpeed(video); }
-    guard('sample', sample)();
+    guard('sample', sample)(); guard('run', trackRun)();
     followAds(video);
     var paused = !!video && video.paused && video.readyState > 1 && !video.ended;
     if (!paused) pausedAt = 0; else if (!pausedAt) pausedAt = Date.now();
@@ -1037,6 +1144,6 @@
   }), 500);
 
   mod.state = function () {     // for tests and remote debugging; no personal data
-    return { hooks: hooks, shims: shims, cfg: cfg, info: info, drm: drm, boot: boot.report(), ads: count.ads, declared: declared, audio: cfg.audio, failure: failure && Object.assign({}, failure, { asset: undefined }), parts: parts.map(partText), offer: offer && offer.key, menu: ui.isOpen(), diag: ui.diagIsOpen(), hold: !!hold };
+    return { hooks: hooks, shims: shims, cfg: cfg, info: info, drm: drm, boot: boot.report(), ads: count.ads, declared: declared, audio: cfg.audio, failure: failure && Object.assign({}, failure, { asset: undefined }), parts: parts.map(partText), offer: offer && offer.key, menu: ui.isOpen(), diag: ui.diagIsOpen(), hold: !!hold, holdKind: hold && hold.kind, pass: pass && { ads: pass.names.length, tries: pass.tries, age: Date.now() - pass.at }, lastPass: lastDone, prompt: !!ask };
   };
 })();
