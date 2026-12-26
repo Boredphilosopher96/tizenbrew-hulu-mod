@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.2';
+  var VERSION = '1.0.3';
   var isTop = false;
   try { isTop = window.top === window.self; } catch (e) { isTop = false; }
   if (!isTop) return;                                   // TizenBrew injects into every frame
@@ -235,10 +235,11 @@
   var pass = null;
   function noteSkip(seg, to) {
     var s = rawSeg(seg), name = seg.stateName || s, now = Date.now();
-    var from = seg.getLinearStart && seg.getLinearStart(), end = seg.getLinearEnd && seg.getLinearEnd();
-    if (!pass) pass = { at: now, seen: now, from: from, end: end, to: to || null, back: null, names: [], ms: 0, tries: 0, first: !playerActive(), left: playhead(), moved: false };
+    var from = s.linear_start, end = s.linear_end;        // what getLinearStart / End return; choose-your-ad cards lack those methods
+    if (!pass) pass = { at: now, seen: now, from: from, end: end, to: to || null, back: null, names: [], count: 0, ms: 0, tries: 0, first: !playerActive(), left: playhead(), moved: false };
     if (pass.names.indexOf(name) >= 0) return;
     pass.names.push(name); pass.ms += Number(s.duration) || 0;
+    if (Number(s.duration) > 0 || seg.className === 'InteractiveBreakSegment') pass.count++;         // Hulu also has empty ad markers: nothing was skipped there
     if (from < pass.from) pass.from = from;
     if (end > pass.end) pass.end = end;
   }
@@ -575,7 +576,7 @@
     if (!seg && p.first && now - p.at < 20000 && !cfg.plain) return;                 // Hulu's player is only just being made
     if (p.moved || !seg || cfg.plain || /^(Ready|Reset|StopVideo|Failure|PlayerUnmounted|Initialize|.*LoadPlaylist)$/.test(cls) && now - p.at > 1000 || now - p.at > 90000) { endPass(p, cls || 'left the player'); return; }
     if (/Paused$/.test(cls)) { p.at += gap; return; }
-    if (!(p.from >= 0 && p.end > p.from) || p.to !== null && !(p.to >= 0)) { endPass(p, 'break times unreadable'); return; }      // never seek or mute on a guess
+    if (!(p.from >= 0 && p.end >= p.from) || p.to !== null && !(p.to >= 0)) { endPass(p, 'break times unreadable'); return; }      // never seek or mute on a guess (a choose-your-ad card has no length: end = from)
     if (p.to === null && seg.isPlaying && seg.isPlaying() && seg.getLinearStart && !(seg.isBreak() && p.names.indexOf(seg.stateName) >= 0)) p.to = passTarget(seg);
     if (p.to === null && inAd(seg) && now - p.at > 2000) p.to = p.end;              // Hulu did not leave the ad: treat it as a failed jump
     if (p.to === null || !v || !(ph >= 0)) return;
@@ -595,9 +596,10 @@
     psm.getPlayer().seekTo(p.to);
   }
   function passDone(p) {
+    if (!p.count) { endPass(p, 'empty break'); return; }
     pass = null;
-    countAds(p.names.length, p.ms); p.took = Date.now() - p.at; lastDone = { ads: p.names.length, took: p.took, tries: p.tries };
-    act('jumped over ' + p.names.length + ' ad' + (p.names.length > 1 ? 's' : ''));
+    countAds(p.count, p.ms); p.took = Date.now() - p.at; lastDone = { ads: p.count, took: p.took, tries: p.tries };
+    act('jumped over ' + p.count + ' ad' + (p.count > 1 ? 's' : ''));
     toast('Skipped ad break' + (p.ms > 0 ? ' (' + Math.round(p.ms / 1000) + ' s)' : ''));
   }
   function endPass(p, why) { pass = null; if (hold && hold.kind === 'pass') releaseAd(); lastDone = { ads: 0, why: why, tries: p.tries }; }
