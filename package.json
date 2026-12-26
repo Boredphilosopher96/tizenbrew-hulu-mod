@@ -1,6 +1,6 @@
 {
   "name": "tizenbrew-hulu-mod",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Hulu for TizenBrew: skips ad breaks, intros and recaps, adds playback speed, a clock and an on-screen menu. Channel Up opens the menu.",
   "packageType": "mods",
   "appName": "Hulu",
